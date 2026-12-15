@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Hugsun RK3568 EDGE V1.1 (BlueBerry) - Linux board dts
+ *
+ * 板子是 v11，之前按 6.1 Linux SDK 里的 v10 端口过来是错的：
+ * v11 的 WiFi 用 mmc-pwrseq（gpio2 PB1 复位/上电）、以太网是 gmac1 RGMII +
+ * PCIe RTL8168 双网口、还有 vcc3v3_pcie21 这路 regulator。
+ */
+
+#include "rk3568-hugsun-edge-v11.dtsi"
+#include "rk3568-linux.dtsi"
+
+/ {
+	model = "RK3568 EDGE LP4x V1.1 BlueBerry Board";
+	compatible = "rockchip,rk3568-hugsun-edge-v11-linux", "rockchip,rk3568";
+};

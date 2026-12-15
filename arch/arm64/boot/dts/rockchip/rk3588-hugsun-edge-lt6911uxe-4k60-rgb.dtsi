@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2021 Rockchip Electronics Co., Ltd.
+ *
+ */
+
+/*
+ * Lontium LT6911UXE HDMI-IN bridge -- 4K60 RGB profile
+ * (customer configuration: HDMI-IN 3840x2160@60, MIPI output in RGB888)
+ *
+ * A 4K60 RGB frame needs 3840 * 2160 * 24bit * 60 = ~14.3 Gbit/s, which does
+ * not fit on a single 4-lane D-PHY, so the LT6911UXE drives *both* of its MIPI
+ * TX ports.  Each port runs 4 data lanes and carries half of the pixels, which
+ * is what the two entries below configure:
+ *
+ *   port0 / csi2_dphy1_hw @0xfedc8000   CSI/mipi index 4   4 lanes
+ *   port1 / csi2_dphy0_hw @0xfedc0000   CSI/mipi index 2   4 lanes  (main)
+ *
+ *   lt6911uxe@2b (i2c7)
+ *     -> csi2_dphy0  (binds csi2_dphy0_hw *and* csi2_dphy1_hw)
+ *     -> mipi2_csi2  (binds mipi2_csi2_hw *and* mipi4_csi2_hw)
+ *     -> rkcif_mipi_lvds2  -- rkcif combines the two halves into one frame
+ *
+ * The device tree graph only describes the primary (dphy0) chain; the second
+ * channel is handed to the capture pipeline by multi-dev-info, which rkcif
+ * translates into RKCIF_CMD_SET_CSI_IDX (csi_num = dev-num):
+ *   - mipi-csi2.c binds csi2_hw[csi_idx] for every entry,
+ *   - phy-rockchip-csi2-dphy.c attaches the csi2_dphy0 virtual device to both
+ *     csi2_dphy0_hw and csi2_dphy1_hw,
+ *   - capture.c writes the left half to buffer offset 0 and the right half to
+ *     offset left_virtual_width.
+ * No driver change is involved, it is all driven by the two dev-idx values.
+ *
+ * Two things are easy to get wrong here, both of them cost a debugging session:
+ *
+ * 1) output-rgb is mandatory.
+ *    In dual MIPI port mode the bridge outputs RGB888 (24bpp): the chip reports
+ *    bus fmt "RGB_8Bit" and a per-lane rate of ~1901.92 Mbps, which only adds
+ *    up for 24bpp over two ports.  Without this property
+ *    lt6911uxe_update_mbus_format() falls through to MEDIA_BUS_FMT_UYVY8_2X8,
+ *    i.e. the pipeline is told 16bpp while the bridge sends 24bpp.  The D-PHY
+ *    then gets programmed for 1400 Mbps instead of ~2000 Mbps and rkcif decodes
+ *    garbage, flooding dmesg with
+ *      rkcif-mipi-lvds2: ERROR: size err, intstat:0x1000000, size:0x0,0x0,0x0,0x0
+ *    With it, rgb_out = true -> MEDIA_BUS_FMT_BGR888_1X24 (rkcif supports it
+ *    via CSI_WRDDR_TYPE_RGB888) and the lane rate is computed with 24bpp.
+ *
+ * 2) The order of dev-idx-l / dev-idx-r matters.
+ *    rkcif keeps the last entry as the main host: after the channel setup loop
+ *    dev->csi_host_idx == dev_idx[dev-num - 1], and
+ *    rkcif_save_other_intstat_with_combine_mode() only walks
+ *    dev_idx[0 .. dev-num - 2] as the "other" hosts.  The INTSTAT / frame-size
+ *    registers used by the error handling belong to that last entry, so it has
+ *    to be the host carrying the primary stream and matching combine-idx, i.e.
+ *    mipi2 here.  Hence 4, 2 and not 2, 4.  This is also the order the vendor
+ *    uses for this exact chain in rk3588-evb1-lp4-v10-lt6911uxc-dual-mipi.dts.
+ *
+ * Result with this profile (verified on hardware):
+ *   - csi2-dphy0: data_rate_mbps 2000
+ *   - /dev/video0 offers RGB3 / BGR3 (24-bit RGB), no YUV formats
+ *   - v4l2-ctl --stream-mmap --stream-count=120 --stream-to=/dev/null
+ *     -> ~55 fps, 0 "size err"
+ *   - gst-launch-1.0 v4l2src device=/dev/video0 ! videoconvert ! autovideosink
+ *     displays correctly, left/right halves stitched with no seam
+ *
+ * Note: the RK3588 ISP (rkisp) input format table is YUV-only
+ * (drivers/media/platform/rockchip/isp/rkisp.c, in_fmts[]), so the ISP path
+ * (/dev/video-camera0 -> rkisp0-vir1) cannot consume this RGB888 stream.  The
+ * 4K60 RGB profile is a direct rkcif (VICAP) capture path.  If an ISP based
+ * preview is ever required, the bridge has to output YUV422 instead, which is a
+ * different profile (16bpp, MEDIA_BUS_FMT_UYVY8_2X8 -> see
+ * rk3588-hugsun-edge-lt6911uxe.dtsi for the single channel base).
+ *
+ * The generic dual MIPI plumbing without the RGB profile is kept separately in
+ * rk3588-hugsun-edge-lt6911uxe-dual-mipi.dtsi.
+ */
+
+#include "rk3588-hugsun-edge-lt6911uxe.dtsi"
+
+&lt6911uxe {
+	/* bridge outputs RGB888 on its two MIPI TX ports in dual port mode */
+	output-rgb;
+
+	multi-dev-info {
+		dev-idx-l = <4>;	/* left  half: csi2_dphy1_hw */
+		dev-idx-r = <2>;	/* right half: csi2_dphy0_hw (main/combine host) */
+		combine-idx = <2>;
+		pixel-offset = <0>;
+		dev-num = <2>;
+	};
+};

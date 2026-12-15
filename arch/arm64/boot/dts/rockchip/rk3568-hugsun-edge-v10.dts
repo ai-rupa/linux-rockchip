@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2020 Rockchip Electronics Co., Ltd.
+ *
+ */
+
+#include "rk3568-hugsun-dev-lp4x.dtsi"
+#include "rk3568-linux.dtsi"
+
+/ {
+     vcc3v3_pcie21:vcc3v3-pcie21 {
+        compatible = "regulator-fixed";
+        regulator-name = "vcc3v3_pcie21";
+        regulator-min-microvolt = <3300000>;
+        regulator-max-microvolt = <3300000>;
+        enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+        gpio = <&gpio2 RK_PD1 GPIO_ACTIVE_HIGH>;
+        startup-delay-us = <5000>;
+        vin-supply = <&dc_12v>;
+    };
+};
+
+&rk_headset {
+    compatible;
+    headset_gpio;
+};
+
+&gmac0 {
+	status = "disabled";
+};
+
+&sdmmc1 {
+	status = "okay";
+};
+
+&wireless_wlan {
+	status = "okay";
+};
+
+&wireless_bluetooth{
+	status = "okay";
+};
+
+&i2c4 {
+	status = "disabled";
+};
+
+&uart8 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart8m1_xfer>;
+};
+
+&uart6 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart6m1_xfer>;
+};
+
+&uart7 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart7m1_xfer>;
+};
+
+&uart5 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart5m0_xfer>;
+};
+
+&uart4 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart4m1_xfer>;
+};
+
+
+&uart3 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart3m1_xfer>;
+};
+
+&leds {
+		compatible = "gpio-leds";
+        status = "okay";
+		work_led: work {
+			gpios = <&gpio0 RK_PB7 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "none";
+			default-state = "on";
+		};
+
+        sleep_led: sleep{
+			gpios = <&gpio0 RK_PB0 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "none";
+			default-state = "on";
+		};
+
+        eth0: eth0{
+			gpios = <&gpio4 RK_PD2 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "none";
+			default-state = "on";
+		};
+
+        eth1: eth1{
+			gpios = <&gpio4 RK_PC6 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "none";
+			default-state = "on";
+		};
+
+        gpio_4_c2: gpio-4-c2 {
+			gpios = <&gpio4 RK_PC2 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+
+        gpio_4_c3: gpio-4-c3 {
+			gpios = <&gpio4 RK_PC3 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+
+        gpio_4_c4: gpio-4-c4 {
+			gpios = <&gpio4 RK_PC4 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+
+        gpio_4_c5: gpio-4-c5 {
+			gpios = <&gpio4 RK_PC5 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+};
+
+
+&gmac1 {
+	phy-mode = "rgmii-rxid";
+	clock_in_out = "output";
+	
+	snps,reset-gpio =<&gpio3 RK_PB0 GPIO_ACTIVE_LOW>;
+	snps,reset-active-low;
+	/* Reset time is 20ms, 100ms for rtl8211f */
+	snps,reset-delays-us = <0 20000 100000>;
+
+	assigned-clocks = <&cru SCLK_GMAC1_RX_TX>, <&cru SCLK_GMAC1>;
+	assigned-clock-parents = <&cru SCLK_GMAC1_RGMII_SPEED>, <&cru CLK_MAC1_2TOP>;
+	assigned-clock-rates = <0>, <125000000>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&gmac1m1_miim
+		     &gmac1m1_tx_bus2
+		     &gmac1m1_rx_bus2
+		     &gmac1m1_rgmii_clk  &sleep_led_gpio  &gpio_group /*sleep_led_gpio放这里进行调用*/
+		     &gmac1m1_rgmii_bus  
+			 &gmac1_rst
+			 &gmac1m1_clkinout>;
+
+	tx_delay = <0x4f>;
+	rx_delay = <0x2d>;
+
+	phy-handle = <&rgmii_phy1>;
+	status = "okay";
+};
+
+
+//RTL8111H start
+&combphy2_psq {
+	status = "okay";
+};
+
+&pcie2x1 {
+	reset-gpios = <&gpio3 RK_PC1 GPIO_ACTIVE_HIGH>;
+	vpcie3v3-supply = <&vcc3v3_pcie21>;
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&rtl8111_isolate  &gmac0_rst>;
+};
+
+
+//RTL8111H end
+&pinctrl {
+    rtl8111 {
+		rtl8111_isolate: rtl8111-isolate {
+			rockchip,pins = <3 RK_PB6 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	led {
+		work_led_gpio: work-led-gpio {
+			rockchip,pins = <0 RK_PB7 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+		
+		sleep_led_gpio: sleep-led-gpio {
+			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_down>;
+		};		
+
+        eth0_led: eth0-led-gpio {
+			rockchip,pins = <4 RK_PD2 RK_FUNC_GPIO &pcfg_pull_up>;
+		};	
+
+        eth1_led: eth1-led-gpio {
+			rockchip,pins = <4 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>;
+		};	
+
+        gpio_group: gpio-group {
+			rockchip,pins = 
+            <4 RK_PC2 RK_FUNC_GPIO &pcfg_pull_none>,
+            <4 RK_PC3 RK_FUNC_GPIO &pcfg_pull_none>,
+            <4 RK_PC4 RK_FUNC_GPIO &pcfg_pull_none>,
+            <4 RK_PC5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		gmac1_rst: gmac1-rst-gpio {
+			rockchip,pins = <3 RK_PB0 RK_FUNC_GPIO &pcfg_pull_up>;
+		};	
+
+		gmac0_rst: gmac0-rst-gpio {
+			rockchip,pins = <3 RK_PC1 RK_FUNC_GPIO &pcfg_pull_up>;
+		};	
+
+	};
+
+};

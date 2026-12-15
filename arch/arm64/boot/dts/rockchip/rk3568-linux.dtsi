@@ -29,6 +29,28 @@
 		status = "okay";
 	};
 
+	/*
+	 * OP-TEE: rkbin packs BL32 (rk3568_bl32_v2.18.bin) into uboot.img and
+	 * ATF jumps to it before U-Boot proper. Without this node U-Boot's
+	 * UCLASS_TEE has no device, fit_board_verify_required_sigs() cannot
+	 * read the vbootkey enable flag and FIT kernel boot aborts with
+	 * "Verified-boot requires CONFIG_FIT_SIGNATURE enabled".
+	 * U-Boot takes this DT as its own (CONFIG_DM_KERNEL_DTB: it loads
+	 * rk-kernel.dtb from the boot resource and rebuilds the DM tree), so
+	 * the node must live here and not only in U-Boot's own dts.
+	 */
+	firmware {
+		optee: optee {
+			compatible = "linaro,optee-tz";
+			method = "smc";
+			/* u-boot 开 DRM 时 TEE 设备没绑上，FIT 校验会
+			 * 报 "Verified-boot requires CONFIG_FIT_SIGNATURE"，
+			 * 用 bootph-all 保证 optee 在 u-boot 里被 probe。
+			 */
+			bootph-all;
+		};
+	};
+
 	debug: debug@fd904000 {
 		compatible = "rockchip,debug";
 		reg = <0x0 0xfd904000 0x0 0x1000>,
@@ -67,4 +89,14 @@
 
 &vop {
 	disable-win-move;
+};
+
+/*
+ * rk3568 在这棵 6.12 上 GIC ITS 的命令队列一直超时：
+ *   ITS queue timeout (N 1) / ITS cmd its_build_*_cmd failed
+ * 每 1.5s 刷一条，既拖慢启动（boot 要 2 分多），也会让某些驱动在等 LPI 时卡死。
+ * 板子上没有需要 MSI/LPI 的设备（PCIe 网卡会回退到 INTx），直接关掉 ITS。
+ */
+&its {
+	status = "disabled";
 };

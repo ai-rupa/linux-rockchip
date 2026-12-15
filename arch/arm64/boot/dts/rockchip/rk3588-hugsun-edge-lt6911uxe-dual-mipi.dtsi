@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2021 Rockchip Electronics Co., Ltd.
+ *
+ */
+
+/*
+ * Lontium LT6911UXE HDMI-IN bridge -- dual MIPI channel
+ *
+ * In dual MIPI mode the LT6911UXE drives *both* of its MIPI TX ports (4 data
+ * lanes each, each port carrying half of the pixels), so the bridge is wired to
+ * the two RK3588 CSI D-PHYs:
+ *
+ *   port0 (top    half) -> csi2_dphy1_hw @0xfedc8000   CSI/mipi index 4
+ *   port1 (bottom half) -> csi2_dphy0_hw @0xfedc0000   CSI/mipi index 2
+ *
+ * (which physical port is "left" is what dev-idx-l/r select, see below)
+ *
+ * At probe the driver prints the mapping it picked up from the device tree, use
+ * it to confirm:
+ *
+ *   LT6911UXE 7-002b: multi dev left: mipi4, multi dev right: mipi2,
+ *                     combile mipi2, dev num: 2
+ *
+ * Only the primary (dphy0) chain is described in the device tree graph; the
+ * second channel is handed to the capture pipeline through multi-dev-info:
+ *
+ *   rkcif asks the sensor for RKMODULE_GET_CAPTURE_MODE and gets
+ *   RKMODULE_MULTI_DEV_COMBINE_ONE + multi_dev.dev_idx[] = { dev-idx-l, dev-idx-r };
+ *   it then calls RKCIF_CMD_SET_CSI_IDX with csi_num = dev-num:
+ *     - mipi2_csi2 binds csi2_hw[csi_idx] for every entry, i.e. it drives
+ *       mipi2_csi2_hw *and* mipi4_csi2_hw
+ *       (drivers/media/platform/rockchip/cif/mipi-csi2.c)
+ *     - the sensor forwards the same call to the csi2-dphy, which attaches the
+ *       csi2_dphy0 virtual device to csi2_dphy0_hw and csi2_dphy1_hw
+ *       (drivers/phy/rockchip/phy-rockchip-csi2-dphy.c)
+ *     - rkcif combines the two halves into one buffer, the left half going to
+ *       buffer offset 0 and the right half to offset left_virtual_width
+ *       (drivers/media/platform/rockchip/cif/capture.c)
+ *
+ * So no driver change is needed, everything is configured from dev-idx-l/r.
+ *
+ * dev-idx-l / dev-idx-r are the CSI ("mipi") indexes of the left/right half:
+ *   mipi0 = DCPHY0, mipi1 = DCPHY1, mipi2 = CSIPHY0, mipi4 = CSIPHY1
+ *   (mipi3 / mipi5 are the 2-lane split halves of CSIPHY0 / CSIPHY1)
+ * combine-idx is only reported to userspace.
+ *
+ * The *order* matters as much as the values: rkcif keeps the last entry as the
+ * main host.  After the channel setup loop dev->csi_host_idx == dev_idx[dev-num-1]
+ * (capture.c), and rkcif_save_other_intstat_with_combine_mode() only walks
+ * dev_idx[0 .. dev-num-2] as the "other" hosts, so the INTSTAT / frame-size
+ * registers that the error handling reads belong to the last entry.  That last
+ * entry therefore has to be the host carrying the primary stream and matching
+ * combine-idx, i.e. mipi2 here (csi2_dphy0 -> mipi2_csi2 -> rkcif_mipi_lvds2).
+ * The same 4, 2 order is what the vendor uses for this exact chain in
+ * rk3588-evb1-lp4-v10-lt6911uxc-dual-mipi.dts (i2c3 / csi2_dphy0 / mipi2_csi2).
+ *
+ * Symptom of getting the order wrong (dev-idx-l = 2 / dev-idx-r = 4): the CSI
+ * host whose registers are polled has no valid frame size, and rkcif floods
+ * dmesg with
+ *   rkcif-mipi-lvds2: ERROR: size err, intstat:0x1000000, size:0x0,0x0,0x0,0x0
+ *
+ * If the picture comes out with the left/right halves swapped, swap the two
+ * values but keep mipi2 (2) last -- i.e. swap which mipi index carries the left
+ * half, not the position of the main host.
+ */
+
+#include "rk3588-hugsun-edge-lt6911uxe.dtsi"
+
+&lt6911uxe {
+	/*
+	 * In dual MIPI port mode the LT6911UXE outputs RGB888 (24bpp) on its two
+	 * MIPI TX ports -- the chip reports bus fmt "RGB_8Bit" and a per-lane
+	 * rate of ~1901.92 Mbps, which only adds up for 24bpp over two ports.
+	 * Without this property lt6911uxe_update_mbus_format() falls through to
+	 * MEDIA_BUS_FMT_UYVY8_2X8, i.e. the pipeline is told 16bpp while the
+	 * bridge sends 24bpp: the D-PHY is then programmed for 1400 Mbps instead
+	 * of ~2000 Mbps and the CIF decodes garbage, flooding dmesg with
+	 *   ERROR: size err, intstat:0x1000000, size:0x0,0x0,0x0,0x0
+	 * With it, rgb_out = true -> MEDIA_BUS_FMT_BGR888_1X24 (which rkcif
+	 * supports, CSI_WRDDR_TYPE_RGB888) and 24bpp is used for the lane rate.
+	 */
+	output-rgb;
+
+	multi-dev-info {
+		dev-idx-l = <4>;	/* left  half: csi2_dphy1_hw */
+		dev-idx-r = <2>;	/* right half: csi2_dphy0_hw (main/combine host) */
+		combine-idx = <2>;
+		pixel-offset = <0>;
+		dev-num = <2>;
+	};
+};

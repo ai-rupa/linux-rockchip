@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2021 Rockchip Electronics Co., Ltd.
+ *
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/display/media-bus-format.h>
+#include "rk3588s-hugsun-rp01a.dtsi"
+/*
+ * rp01a is the HDMI-only variant: there is no MIPI DSI panel populated.
+ * Keeping &dsi0/&route_dsi0 enabled makes DRM expose a phantom 720x1280
+ * "Built-in display", so mutter uses it as the primary output and every
+ * commit to vp3 eventually times out with
+ *   dw-mipi-dsi2: failed to enter command mode
+ *   [CONNECTOR:247:DSI-1] commit wait timed out
+ * which stalls the whole desktop (and any camera preview on it).
+ * The working rk_linux_6.1_open SDK also leaves this include disabled.
+ * The CSI cameras do not need it: mipi_dcphy0 is already enabled in
+ * rk3588s.dtsi and in rk3588s_rp01a_cam2_imx415.dtsi.
+ */
+//#include "rk3588-rp01a-mipi.dtsi"
+#include "rk3588s_rp01a_cam2_imx415.dtsi"	//该文件在本内核树中不存在，先注释
+//#include "rk3588s_rp01a_cam2_imx415_test.dtsi"
+/*
+ * cam3 is the second imx415 (2-lane) on the dedicated CSI D-PHY1:
+ *   csi2_dphy1 -> mipi3_csi2 -> rkcif_mipi_lvds3 -> rkisp0_vir1
+ * It no longer shares mipi_dcphy0 with the MIPI DSI, so cam2 + cam3 can
+ * be enabled together.  See rk3588s_rp01a_cam3_imx415.dtsi.
+ */
+#include "rk3588s_rp01a_cam3_imx415.dtsi"
+//#include "rk3588_tablet_cam2_imx415.dtsi"
+//#include "rk3588_tablet_cam3_imx415.dtsi"
+
+/ {
+	model = "Rockchip RK3588S Blueberry V10 Board";
+	compatible = "rockchip,rk3588s-Blueberry-v10", "rockchip,rk3588";
+
+	fan: pwm-fan {
+		compatible = "pwm-fan";
+		#cooling-cells = <2>;
+		pwms = <&pwm3 0 50000 0>;
+		cooling-levels = <1 50 100 150 200 255>;
+		//cooling-levels = <0 255 255 255 255 255>;
+		rockchip,temp-trips = <
+			50000	1
+			55000	2
+			60000	3
+			65000	4
+			70000	5
+		>;
+		enable-gpios = <&gpio1 RK_PD3 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fan0_enable_gpio>;
+		status = "okay";
+	};
+
+};
+
+
+
+&pwm3 {
+	pinctrl-0 = <&pwm3m0_pins>;
+	status = "okay";
+};
+&pcie2x1l2{
+	reset-gpios = <&gpio3 RK_PD1 GPIO_ACTIVE_HIGH>;
+	rockchip,skip-scan-in-resume;
+	status = "okay";
+};
+
+&combphy0_ps{
+	status = "okay";
+};
+
+&uart3 {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&uart3m0_xfer>;
+ 	status = "okay";
+};
+
+
+/*
+&rkcif {
+       status = "okay";
+};
+
+&rkcif_mmu {
+       status = "okay";
+};
+
+&rkisp0 {
+       status = "okay";
+};
+
+&isp0_mmu {
+       status = "okay";
+};
+
+&rkisp0_vir0 {
+       status = "okay";
+
+};
+*/
+
+
+&pinctrl {
+	FAN {
+		fan0_enable_gpio: fan0_enable_gpio-int {
+			rockchip,pins = <1 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+};
+
+
