@@ -501,7 +501,14 @@ static struct rockchip_clk_branch rk3568_clk_branches[] __initdata = {
 	MUX(USB480M, "usb480m", mux_usb480m_p, CLK_SET_RATE_PARENT,
 			RK3568_MODE_CON0, 14, 2, MFLAGS),
 
-	MUX(USB480M_PHY, "usb480m_phy", mux_usb480m_phy_p, CLK_SET_RATE_PARENT,
+	/*
+	 * hugsun(rk3566/rk3568 专用): 6.12 给这路 mux 起的时钟名是 "usb480m_phy"，
+	 * 与 usb2phy 驱动按 DT clock-output-names 注册的时钟同名，clk_register()
+	 * 返回 -EEXIST，导致 usb2phy0 probe 失败 -> dwc3 一直 deferred -> 没有 UDC，
+	 * USB adb 不可用。这里只把该 mux 的时钟名改为 "usb480m_phy_cru"（无 DT 引用），
+	 * 保留这路 mux，也不影响其它芯片。
+	 */
+	MUX(USB480M_PHY, "usb480m_phy_cru", mux_usb480m_phy_p, CLK_SET_RATE_PARENT,
 			RK3568_MISC_CON2, 15, 1, MFLAGS),
 
 	/* PD_CORE */

@@ -26813,6 +26813,21 @@ err1:
                 tp->RxDescLength = RX_DESC_LEN_TYPE_2;
 
         tp->NicCustLedValue = RTL_R16(tp, CustomLED);
+        /*
+         * hugsun(rk3568 edge v11): 这颗 RTL8168H 的 EEPROM 里 CustomLED
+         * (reg 0x18) 是 0x0ca9，四个 LED 字段 9/A/C/0 都不是标准
+         * link/activity 配法，网口两个灯全灭。
+         * 换成 0x0064：LED0=Link（橙灯常亮）、LED1=Link+Act（绿灯）。
+         * 只对读到 0x0ca9 的板子生效，不影响别的板。
+         */
+        if (tp->NicCustLedValue == 0x0ca9) {
+                /* 先保证两个灯都亮：LED0=Link(橙)、LED1=Link(绿) = 0x0064。
+                 * activity 闪烁暂未调通（0x18 的 LED1 字段编码不是常见值），
+                 * 客户同意先常亮。
+                 */
+                RTL_W16(tp, CustomLED, 0x0064);
+                tp->NicCustLedValue = 0x0064;
+        }
 
         rtl8168_get_hw_wol(dev);
 

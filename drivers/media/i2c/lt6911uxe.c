@@ -965,6 +965,9 @@ static int lt6911uxe_get_detected_timings(struct v4l2_subdev *sd,
 	vbp = ((val_h << 8) | val_l);
 
 	lt6911uxe->bus_fmt = i2c_rd8(sd, BUS_FMT);
+	/* 芯片 MIPI TX 的 lane 配置(每口 4 lane): 仅作诊断打印,
+	 * 实测 4K 双口模式下这里也是 4, 不能用来判单口/双口 */
+	lt6911uxe->lane_in_use = i2c_rd8(sd, LNAE_NUM);
 	if (lt6911uxe->bus_fmt == YUV420_8Bit) {
 		hact *= 2;
 		hs *= 2;
@@ -1003,11 +1006,12 @@ static int lt6911uxe_get_detected_timings(struct v4l2_subdev *sd,
 		v4l2_err(sd, "%s: rcv err res, return no signal!\n", __func__);
 	}
 
-	v4l2_info(sd, "act:%dx%d, total:%dx%d, pixclk:%u, fps:%d, bus fmt:%s\n",
+	v4l2_info(sd, "act:%dx%d, total:%dx%d, pixclk:%u, fps:%d, bus fmt:%s, lane_cfg:%d\n",
 			hact, vact, htotal, vtotal, pixel_clock,
 			lt6911uxe->cur_fps,
 			(lt6911uxe->bus_fmt < ARRAY_SIZE(bus_format_str)) ?
-			bus_format_str[lt6911uxe->bus_fmt] : "UNKNOWN");
+			bus_format_str[lt6911uxe->bus_fmt] : "UNKNOWN",
+			lt6911uxe->lane_in_use);
 	v4l2_info(sd, "byte_clk:%u, mipi_clk:%u, mipi_data_rate:%u\n",
 			byte_clk, mipi_clk, mipi_data_rate);
 	v4l2_info(sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d, inerlaced:%d\n",
@@ -1935,6 +1939,35 @@ static int lt6911uxe_get_format_bpp(struct v4l2_subdev *sd)
 	}
 }
 
+/*
+ * 单口还是双口, 决定 rkcif 是否需要 COMBINE_ONE 把两条 MIPI 的左右半边拼起来,
+ * 也决定 D-PHY lane rate 要不要除以 2。
+ *
+ * 注意: 不要用 LNAE_NUM(0xe095) 来判。实测 4K 双口时该寄存器读出来也是 4
+ * (它是每个 MIPI 口的 lane 配置, 不是总 lane 数), 拿它判会把 4K 判成单口,
+ * rkcif 不做拼接, 于是 dmesg 刷 "size err" 并且没有画面(实测 2464 条)。
+ * 兄弟驱动 lt6911uxc.c 里那个 0x86a2 是另一套寄存器映射, 语义不同, 不能照搬。
+ *
+ * 目前用分辨率做判据, 对现场两种源都验证过:
+ *   1920x1080p60 (pixclk 148.5M, 3.56Gbps) -> 单口, 已验证画面完整
+ *   3840x2160p60 (pixclk 594M,  14.26Gbps) -> 双口, 已验证画面完整
+ * 芯片只在带宽不够时才拆口, 所以">1920x1080"这个阈值对 4K/1080p 这两种
+ * 典型 HDMI 源是成立的; 介于两者之间的冷门分辨率(如 2560x1440)没有实测过,
+ * 真要支持得先量一下芯片实际开了几个 MIPI 口。
+ * 时序还没探测到(width/height 为 0)时保持双口, 避免启动早期误判 4K。
+ */
+static bool lt6911uxe_is_dual_mipi_active(struct lt6911uxe *lt6911uxe)
+{
+	if (!lt6911uxe->dual_mipi_port)
+		return false;
+
+	if (!lt6911uxe->timings.bt.width || !lt6911uxe->timings.bt.height)
+		return true;
+
+	return lt6911uxe->timings.bt.width > 1920 ||
+	       lt6911uxe->timings.bt.height > 1080;
+}
+
 static u64 lt6911uxe_get_lane_rate_bps(struct v4l2_subdev *sd)
 {
 	struct lt6911uxe *lt6911uxe = to_lt6911uxe(sd);
@@ -1948,7 +1981,7 @@ static u64 lt6911uxe_get_lane_rate_bps(struct v4l2_subdev *sd)
 	lane_rate = pixelclock * bpp;
 	lane_rate = div_u64(lane_rate, lanes);
 	lane_rate = DIV_ROUND_UP(lane_rate * 10, 9);
-	if (lt6911uxe->dual_mipi_port)
+	if (lt6911uxe_is_dual_mipi_active(lt6911uxe))
 		lane_rate = lane_rate / 2;
 
 	if (lane_rate > max_lane_rate)
@@ -1977,12 +2010,51 @@ static int lt6911uxe_get_mipi_freq_idx(struct v4l2_subdev *sd)
 	return cur_best_idx;
 }
 
+/*
+ * 从芯片同步一次输入时序。
+ *
+ * 源端切换分辨率(比如平板从 4K 换到 1080p)时, 芯片会给 SoC 拉一根 INT 线,
+ * 驱动本应在中断里重读时序。但实测这条路径不一定生效: 只要 I2C client 有 irq,
+ * 驱动就不会启动那个 1 秒轮询定时器(见 probe 里的 if/else), 一旦 INT 没触发,
+ * lt6911uxe->timings 会一直停在 default_timing(CTA-861 640x480p59.94)。
+ * 后果不是"没信号", 而是 rkcif 按 640x480 给 CIF 开窗: 1920 宽的行只取前 640
+ * 个像素、只取前 480 行, 于是画面上只剩源端左上角一块(1080p 面板再把它放大,
+ * 看起来像"只显示一部分")。
+ *
+ * 所以每次查询格式(VIDIOC_SUBDEV_G_FMT, rkcif 在 S_FMT/枚举时都会调用)前
+ * 先同步一次芯片的时序, 保证新的一次采集一定用当前源的真实分辨率。
+ * 注意: 必须在拿 confctl_mutex 之前调用, update_mbus_format() 内部会加锁。
+ */
+static void lt6911uxe_refresh_input_timing(struct v4l2_subdev *sd)
+{
+	struct lt6911uxe *lt6911uxe = to_lt6911uxe(sd);
+	struct v4l2_dv_timings timings;
+
+	if (lt6911uxe_get_detected_timings(sd, &timings))
+		return;
+
+	lt6911uxe_update_mbus_format(lt6911uxe);
+
+	if (v4l2_match_dv_timings(&lt6911uxe->timings, &timings, 0, false))
+		return;
+
+	/* s_dv_timings() 内部会存下新时序并关掉芯片的 stream,
+	 * 下一次 STREAMON 会重新打开 */
+	lt6911uxe_s_dv_timings(sd, 0, &timings);
+	v4l2_info(sd, "%s: input timing synced to %ux%u@%llu, lane_cfg:%d\n",
+		  __func__, timings.bt.width, timings.bt.height,
+		  (unsigned long long)timings.bt.pixelclock,
+		  lt6911uxe->lane_in_use);
+}
+
 static int lt6911uxe_get_fmt(struct v4l2_subdev *sd,
 			     struct v4l2_subdev_state *sd_state,
 			     struct v4l2_subdev_format *format)
 {
 	struct lt6911uxe *lt6911uxe = to_lt6911uxe(sd);
 	int mipi_freq_idx;
+
+	lt6911uxe_refresh_input_timing(sd);
 
 	mutex_lock(&lt6911uxe->confctl_mutex);
 	format->format.code = lt6911uxe->mbus_fmt_code;
@@ -2113,7 +2185,7 @@ static long lt6911uxe_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 		break;
 	case RKMODULE_GET_CAPTURE_MODE:
 		capture_info = (struct rkmodule_capture_info *)arg;
-		if (lt6911uxe->dual_mipi_port) {
+		if (lt6911uxe_is_dual_mipi_active(lt6911uxe)) {
 			v4l2_dbg(1, debug, sd, "enable dual mipi mode\n");
 			capture_info->mode = RKMODULE_MULTI_DEV_COMBINE_ONE;
 			capture_info->multi_dev = lt6911uxe->multi_dev_info;
