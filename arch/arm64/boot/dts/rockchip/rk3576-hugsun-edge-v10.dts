@@ -14,6 +14,7 @@
 / {
 	model = "Hugsun RK3576 EDGE V10 Board";
 	compatible = "hugsun,rk3576-edge-v10", "hugsun,rk3576";
+	/delete-node/ chosen;
 
 	vcc3v3_lcd_n: vcc3v3-lcd0-n {
 		compatible = "regulator-fixed";

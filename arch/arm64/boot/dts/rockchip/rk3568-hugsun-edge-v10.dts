@@ -8,6 +8,7 @@
 #include "rk3568-linux.dtsi"
 
 / {
+	/delete-node/ chosen;
      vcc3v3_pcie21:vcc3v3-pcie21 {
         compatible = "regulator-fixed";
         regulator-name = "vcc3v3_pcie21";

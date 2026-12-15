@@ -11,4 +11,5 @@
 / {
 	model = "Hugsun RK3572 NAS V10 Board";
 	compatible = "rockchip,rk3572-hugsun-nas-v10", "rockchip,rk3572";
+	/delete-node/ chosen;
 };

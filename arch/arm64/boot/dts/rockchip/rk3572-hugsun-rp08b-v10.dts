@@ -11,4 +11,5 @@
 / {
 	model = "Hugsun RK3572 RP08B V10 Board";
 	compatible = "rockchip,rk3572-hugsun-rp08b-v10", "rockchip,rk3572";
+	/delete-node/ chosen;
 };

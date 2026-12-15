@@ -294,13 +294,12 @@
 };
 
 &leds {
-	
-	pwr_led: pwr-led {
+	status = "okay";
+
+pwr_led: pwr-led {
 		gpios = <&gpio3 RK_PD5 GPIO_ACTIVE_HIGH>;
 		default-state = "off";
 	};
-
-	status = "okay";
 };
 
 &mdio1 {

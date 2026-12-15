@@ -27,6 +27,7 @@
 / {
 	model = "RK3588 EDGE LP4x V1.4 BlueBerry Board (LT6911UXE 4K60 RGB)";
 	compatible = "rockchip,rk3588-hugsun-edge-v14-linux", "rockchip,rk3588";
+	/delete-node/ chosen;
 };
 
 &rk_headset {

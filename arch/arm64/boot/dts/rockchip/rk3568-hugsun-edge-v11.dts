@@ -13,4 +13,5 @@
 / {
 	model = "RK3568 EDGE LP4x V1.1 BlueBerry Board";
 	compatible = "rockchip,rk3568-hugsun-edge-v11-linux", "rockchip,rk3568";
+	/delete-node/ chosen;
 };
